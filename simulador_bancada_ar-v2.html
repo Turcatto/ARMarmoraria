@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Simulador de Bancada de Granito AR</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #111; color: #fff; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
+    #viewer { position: relative; flex: 1; width: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #000; }
+    video, canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+    canvas { touch-action: none; z-index: 2; }
+    #hud { position: absolute; top: 12px; left: 12px; right: 12px; z-index: 3; background: rgba(0, 0, 0, 0.72); padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.4; pointer-events: none; }
+    #controls { position: relative; z-index: 3; background: #1e1e1e; padding: 12px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; border-top: 1px solid #333; }
+    button, select { background: #333; color: #fff; border: 1px solid #555; padding: 10px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    button:active { background: #555; }
+    button.primary { background: #0a84ff; border-color: #0a84ff; }
+    button.active-sensor { background: #30d158; border-color: #30d158; color: #000; }
+    button.danger { background: #d70015; border-color: #d70015; }
+  </style>
+</head>
+<body>
+  <div id="viewer">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+    <div id="hud">Toque na tela para marcar os 4 cantos da bancada. Arraste qualquer ponto para ajustar.</div>
+  </div>
+  <div id="controls">
+    <select id="textureSelect" aria-label="Tipo de Granito">
+      <option value="preto">Preto São Gabriel</option>
+      <option value="branco">Branco Itaúnas</option>
+      <option value="verde">Verde Ubatuba</option>
+      <option value="marrom">Marrom Café</option>
+    </select>
+    <button id="sensorBtn">Giroscópio: OFF</button>
+    <button id="toggleFront" class="primary">Saia Frontal: ON</button>
+    <button id="undoBtn">Desfazer</button>
+    <button id="clearBtn" class="danger">Limpar</button>
+  </div>
+
+  <script>
+    const viewer = document.getElementById('viewer');
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const hud = document.getElementById('hud');
+    const textureSelect = document.getElementById('textureSelect');
+    const sensorBtn = document.getElementById('sensorBtn');
+    const toggleFrontBtn = document.getElementById('toggleFront');
+    const undoBtn = document.getElementById('undoBtn');
+    const clearBtn = document.getElementById('clearBtn');
+
+    // Cada ponto guarda x, y base e a orientação (alpha, beta) no momento em que foi marcado/arrastado
+    let points = [];
+    let draggingIndex = -1;
+    let showSkirt = true;
+    let sensorEnabled = false;
+    let currentOrientation = { alpha: 0, beta: 0, gamma: 0 };
+    const patterns = {};
+
+    const graniteConfigs = {
+      preto: { base: '#1a1a1c', flecks: ['#3a3a40', '#0c0c0e', '#585860'] },
+      branco: { base: '#e6e4df', flecks: ['#bdb9b0', '#ffffff', '#8c8881'] },
+      verde: { base: '#182820', flecks: ['#2c4436', '#0d1712', '#4a6957'] },
+      marrom: { base: '#3d281e', flecks: ['#5c3e30', '#21140e', '#856250'] }
+    };
+
+    function createGranitePattern(key) {
+      const off = document.createElement('canvas');
+      off.width = 120;
+      off.height = 120;
+      const octx = off.getContext('2d');
+      const cfg = graniteConfigs[key];
+      octx.fillStyle = cfg.base;
+      octx.fillRect(0, 0, 120, 120);
+      for (let i = 0; i < 650; i++) {
+        octx.fillStyle = cfg.flecks[i % cfg.flecks.length];
+        const x = (Math.sin(i * 12.9898) * 43758.5453 % 1 + 1) % 1 * 120;
+        const y = (Math.sin(i * 78.233) * 43758.5453 % 1 + 1) % 1 * 120;
+        const r = (i % 3) + 1;
+        octx.fillRect(x, y, r, r);
+      }
+      return ctx.createPattern(off, 'repeat');
+    }
+
+    function initPatterns() {
+      for (const k of Object.keys(graniteConfigs)) {
+        patterns[k] = createGranitePattern(k);
+      }
+    }
+
+    async function startCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false
+        });
+        video.srcObject = stream;
+      } catch (err) {
+        hud.textContent = 'Erro ao acessar a câmera: abra o arquivo via HTTPS ou localhost e permita o uso da câmera.';
+      }
+    }
+
+    function handleOrientation(event) {
+      if (event.alpha !== null && event.beta !== null) {
+        currentOrientation.alpha = event.alpha;
+        currentOrientation.beta = event.beta;
+        currentOrientation.gamma = event.gamma || 0;
+      }
+    }
+
+    async function enableSensors() {
+      if (sensorEnabled) {
+        sensorEnabled = false;
+        window.removeEventListener('deviceorientation', handleOrientation);
+        sensorBtn.textContent = 'Giroscópio: OFF';
+        sensorBtn.classList.remove('active-sensor');
+        updateHud();
+        return;
+      }
+
+      try {
+        // Necessário no iOS 13+
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+          const response = await DeviceOrientationEvent.requestPermission();
+          if (response !== 'granted') {
+            hud.textContent = 'Permissão negada para os sensores de movimento.';
+            return;
+          }
+        }
+        window.addEventListener('deviceorientation', handleOrientation);
+        sensorEnabled = true;
+        sensorBtn.textContent = 'Giroscópio: ON';
+        sensorBtn.classList.add('active-sensor');
+        // Atualiza a referência dos pontos já existentes
+        points.forEach(p => {
+          p.refAlpha = currentOrientation.alpha;
+          p.refBeta = currentOrientation.beta;
+        });
+        updateHud();
+      } catch (e) {
+        hud.textContent = 'Sensores de orientação não suportados neste dispositivo.';
+      }
+    }
+
+    function angleDiff(a, b) {
+      let diff = a - b;
+      while (diff > 180) diff -= 360;
+      while (diff < -180) diff += 360;
+      return diff;
+    }
+
+    // Calcula a posição projetada na tela compensando a rotação do celular
+    function getProjectedPoint(p) {
+      if (!sensorEnabled) {
+        return { x: p.x, y: p.y };
+      }
+      // Estimativa de FOV da câmera do celular (~60° horizontal, ~45° vertical)
+      const fovX = 60;
+      const fovY = 45;
+      const pxPerDegX = canvas.width / fovX;
+      const pxPerDegY = canvas.height / fovY;
+
+      const dAlpha = angleDiff(currentOrientation.alpha, p.refAlpha);
+      const dBeta = currentOrientation.beta - p.refBeta;
+
+      return {
+        x: p.x + dAlpha * pxPerDegX,
+        y: p.y + dBeta * pxPerDegY
+      };
+    }
+
+    function resizeCanvas() {
+      canvas.width = viewer.clientWidth;
+      canvas.height = viewer.clientHeight;
+    }
+
+    function getPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      const touch = e.touches ? e.touches[0] : e;
+      return {
+        x: touch.clientX - rect.left,
+        y: touch.clientY - rect.top
+      };
+    }
+
+    function findPoint(pos) {
+      return points.findIndex(p => {
+        const proj = getProjectedPoint(p);
+        return Math.hypot(proj.x - pos.x, proj.y - pos.y) < 30;
+      });
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const pos = getPos(e);
+      const idx = findPoint(pos);
+      if (idx !== -1) {
+        draggingIndex = idx;
+      } else if (points.length < 4) {
+        points.push({
+          x: pos.x,
+          y: pos.y,
+          refAlpha: currentOrientation.alpha,
+          refBeta: currentOrientation.beta
+        });
+        draggingIndex = points.length - 1;
+        updateHud();
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (draggingIndex !== -1) {
+        const pos = getPos(e);
+        points[draggingIndex] = {
+          x: pos.x,
+          y: pos.y,
+          refAlpha: currentOrientation.alpha,
+          refBeta: currentOrientation.beta
+        };
+      }
+    });
+
+    window.addEventListener('pointerup', () => {
+      draggingIndex = -1;
+    });
+
+    sensorBtn.addEventListener('click', enableSensors);
+
+    toggleFrontBtn.addEventListener('click', () => {
+      showSkirt = !showSkirt;
+      toggleFrontBtn.textContent = showSkirt ? 'Saia Frontal: ON' : 'Saia Frontal: OFF';
+      toggleFrontBtn.classList.toggle('primary', showSkirt);
+    });
+
+    undoBtn.addEventListener('click', () => {
+      points.pop();
+      updateHud();
+    });
+
+    clearBtn.addEventListener('click', () => {
+      points = [];
+      updateHud();
+    });
+
+    function updateHud() {
+      const sensorNote = sensorEnabled ? ' (Ancoragem por giroscópio ativa)' : ' (Ative o Giroscópio para ancorar ao girar o celular)';
+      if (points.length === 0) {
+        hud.textContent = 'Toque na tela para marcar os 4 cantos da bancada.' + sensorNote;
+      } else if (points.length < 4) {
+        hud.textContent = `Pontos marcados: ${points.length}/4.` + sensorNote;
+      } else {
+        hud.textContent = 'Bancada projetada! Arraste os pontos para ajustar.' + sensorNote;
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const projected = points.map(getProjectedPoint);
+
+      if (projected.length >= 3) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(projected[0].x, projected[0].y);
+        for (let i = 1; i < projected.length; i++) {
+          ctx.lineTo(projected[i].x, projected[i].y);
+        }
+        ctx.closePath();
+
+        ctx.fillStyle = patterns[textureSelect.value];
+        ctx.globalAlpha = 0.88;
+        ctx.fill();
+
+        const grad = ctx.createLinearGradient(projected[0].x, projected[0].y, projected[2 % projected.length].x, projected[2 % projected.length].y);
+        grad.addColorStop(0, 'rgba(255,255,255,0.18)');
+        grad.addColorStop(0.5, 'rgba(255,255,255,0.02)');
+        grad.addColorStop(1, 'rgba(255,255,255,0.15)');
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+        ctx.stroke();
+        ctx.restore();
+
+        if (showSkirt && projected.length === 4) {
+          const sortedByY = [...projected].sort((a, b) => b.y - a.y);
+          const frontA = sortedByY[0];
+          const frontB = sortedByY[1];
+          const skirtHeight = 26;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(frontA.x, frontA.y);
+          ctx.lineTo(frontB.x, frontB.y);
+          ctx.lineTo(frontB.x, frontB.y + skirtHeight);
+          ctx.lineTo(frontA.x, frontA.y + skirtHeight);
+          ctx.closePath();
+          ctx.fillStyle = patterns[textureSelect.value];
+          ctx.fill();
+          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+          ctx.stroke();
+          ctx.restore();
+        }
+      } else if (projected.length === 2) {
+        ctx.beginPath();
+        ctx.moveTo(projected[0].x, projected[0].y);
+        ctx.lineTo(projected[1].x, projected[1].y);
+        ctx.strokeStyle = '#0a84ff';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+
+      projected.forEach((p, idx) => {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 12, 0, Math.PI * 2);
+        ctx.fillStyle = '#0a84ff';
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(idx + 1, p.x, p.y);
+      });
+
+      requestAnimationFrame(draw);
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+    initPatterns();
+    startCamera();
+    updateHud();
+    draw();
+  </script>
+</body>
+</html>
