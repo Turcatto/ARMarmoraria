@@ -1,331 +1,422 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Simulador de Bancada de Granito WebXR v2</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { background: #111; color: #fff; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
-    #overlay { position: fixed; inset: 0; pointer-events: none; z-index: 10; display: flex; flex-direction: column; justify-content: space-between; padding: 14px; }
-    #hud { background: rgba(0, 0, 0, 0.72); padding: 12px 14px; border-radius: 12px; font-size: 13.5px; line-height: 1.45; max-width: 520px; pointer-events: auto; }
-    #controls { pointer-events: auto; background: rgba(24, 24, 26, 0.92); backdrop-filter: blur(8px); padding: 12px; border-radius: 14px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; border: 1px solid #333; }
-    button, select, input { background: #2c2c2e; color: #fff; border: 1px solid #48484a; padding: 9px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; }
-    button { cursor: pointer; }
-    button:active { background: #48484a; }
-    button.primary { background: #0a84ff; border-color: #0a84ff; }
-    button.success { background: #30d158; border-color: #30d158; color: #000; }
-    button.danger { background: #d70015; border-color: #d70015; }
-    .dim-group { display: flex; align-items: center; gap: 4px; font-size: 12px; background: #222; padding: 4px 8px; border-radius: 8px; border: 1px solid #3a3a3c; }
-    .dim-group input { width: 54px; padding: 5px; text-align: center; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Marmoraria AR — Prévia e Orçamento</title>
+<meta name="claude:search" content="Aplicativo de orçamento para marmoraria. Mostra bancadas de granito e mármore em realidade aumentada no ambiente do cliente, com várias pedras ancoradas, medidas e cálculo de preço. Tem modo 3D sem AR, escuro com detalhes dourados. Parecido com um simulador de bancada ou configurador de pedras.">
+
+<style>
+:root{--bg:#17171a;--card:rgba(26,26,29,.95);--line:#3b3b40;--tx:#f1efe9;--mut:#a09d94;--ac:#c9a45c;--ok:#7bd88f;--bad:#d9453b}
+*{box-sizing:border-box;margin:0;padding:0;font-family:"Segoe UI",Roboto,-apple-system,sans-serif}
+html,body{height:100%;background:var(--bg);color:var(--tx);overflow:hidden;touch-action:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#overlay{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;justify-content:space-between;padding:max(10px,env(safe-area-inset-top)) 10px max(10px,env(safe-area-inset-bottom));pointer-events:none}
+.card{pointer-events:auto;background:var(--card);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:12px}
+#hud{padding:10px 12px;font-size:13px;line-height:1.4;max-width:520px;align-self:flex-start}
+#sheet{max-height:64vh;overflow:auto;padding:10px;max-width:640px;width:100%;align-self:center;touch-action:pan-y}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+button,input{font-size:13px;color:var(--tx);background:#2b2b30;border:1px solid #4a4a50;border-radius:8px;padding:9px 11px;font-weight:600}
+button{cursor:pointer}
+button:active{background:#4a4a50}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+.pri{background:var(--ac);border-color:var(--ac);color:#1a1405}
+.ok{background:var(--ok);border-color:var(--ok);color:#06210f}
+.bad{background:var(--bad);border-color:var(--bad)}
+.chip.on,.seg .on{background:var(--tx);color:#111;border-color:var(--tx)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+label{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:var(--mut)}
+label input{width:100%}
+.full{grid-column:1/-1}
+.chk{flex-direction:row;align-items:center;gap:8px;font-size:13px;color:var(--tx)}
+.chk input{width:auto}
+input[type=range]{padding:0}
+.stones{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}
+.sw{border:2px solid transparent;border-radius:9px;overflow:hidden;font-size:11px;text-align:center;background:#222;cursor:pointer;padding-bottom:4px}
+.sw i{display:block;height:46px;background-size:cover;margin-bottom:3px}
+.sw.on{border-color:var(--ok)}
+table{width:100%;border-collapse:collapse;font-size:12.5px;margin:6px 0 10px}
+td{padding:6px 3px;border-bottom:1px solid var(--line);vertical-align:top}
+td+td{text-align:right;white-space:nowrap}
+.tot td{font-weight:700;font-size:14px;border:0}
+small{color:var(--mut)}
+[hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
 <body>
-  <div id="overlay">
-    <div id="hud">Verificando suporte a WebXR AR no dispositivo...</div>
-    <div id="controls">
-      <button id="arBtn" class="primary">Iniciar AR (WebXR)</button>
-      <select id="textureSelect" aria-label="Tipo de Granito">
-        <option value="preto">Preto São Gabriel</option>
-        <option value="branco">Branco Itaúnas</option>
-        <option value="verde">Verde Ubatuba</option>
-        <option value="marrom">Marrom Café</option>
-      </select>
-      <div class="dim-group">
-        <label for="widthInput">L(m):</label>
-        <input id="widthInput" type="number" step="0.05" min="0.2" max="5" value="1.60">
-        <label for="depthInput">P(m):</label>
-        <input id="depthInput" type="number" step="0.05" min="0.2" max="3" value="0.60">
+<div id="overlay">
+  <div class="card" id="hud"></div>
+  <div class="card" id="sheet">
+    <div class="row" id="tabs"></div>
+    <div class="row">
+      <button id="bAR" class="pri">Iniciar AR</button>
+      <button id="bPlace" class="ok" hidden>Fixar aqui</button>
+      <button id="bMove" hidden>Mover</button>
+      <button id="bFloor" hidden>Marcar piso</button>
+      <button id="bTog">Recolher ▾</button>
+    </div>
+    <div id="body">
+      <div class="row seg">
+        <button data-tab="med" class="on">Medidas</button>
+        <button data-tab="ped">Pedra</button>
+        <button data-tab="orc">Orçamento</button>
       </div>
-      <button id="rotateBtn">Girar +15°</button>
-      <button id="placeBtn" class="success" style="display:none;">Fixar Aqui</button>
-      <button id="resetBtn" class="danger" style="display:none;">Reposicionar</button>
+      <div id="med" class="tab">
+        <div class="grid" id="medg"></div>
+        <div class="row"><button data-a="dup">Duplicar</button><button data-a="del" class="bad">Excluir pedra</button></div>
+      </div>
+      <div id="ped" class="tab" hidden>
+        <div class="stones" id="stones"></div>
+        <div class="grid">
+          <label>Preço do m² (R$)<input data-k="price" type="number" inputmode="decimal"></label>
+          <label>Foto da chapa<button id="bFile" type="button">Enviar foto</button></label>
+        </div>
+        <input type="file" id="file" accept="image/*" hidden>
+      </div>
+      <div id="orc" class="tab" hidden>
+        <div class="grid">
+          <label class="full">Cliente<input data-s="cli" type="text" placeholder="Nome do cliente"></label>
+          <label>Perda de chapa (%)<input data-s="perda" type="number" inputmode="decimal"></label>
+          <label>Mão de obra (R$/m²)<input data-s="mo" type="number" inputmode="decimal"></label>
+          <label class="full">Instalação / frete (R$)<input data-s="inst" type="number" inputmode="decimal"></label>
+        </div>
+        <table id="tbl"></table>
+        <div class="row"><button id="bShare" class="pri">Compartilhar</button><button id="bCopy">Copiar texto</button></div>
+      </div>
     </div>
   </div>
+</div>
 
-  <script type="module">
-    import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+<script type="module">
+import * as THREE from 'three';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 
-    const overlay = document.getElementById('overlay');
-    const hud = document.getElementById('hud');
-    const arBtn = document.getElementById('arBtn');
-    const textureSelect = document.getElementById('textureSelect');
-    const widthInput = document.getElementById('widthInput');
-    const depthInput = document.getElementById('depthInput');
-    const rotateBtn = document.getElementById('rotateBtn');
-    const placeBtn = document.getElementById('placeBtn');
-    const resetBtn = document.getElementById('resetBtn');
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const brl=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const fmt=n=>String(Math.round(n*10)/10).replace('.',',');
+const m2=n=>n.toFixed(2).replace('.',',')+' m²';
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const hud=$('#hud'), sheet=$('#sheet'), body=$('#body');
+const status=m=>{hud.textContent=m};
 
-    let camera, scene, renderer;
-    let previewGroup, countertopGroup;
-    let hitTestSource = null;
-    let hitTestSourceRequested = false;
-    let isPlaced = false;
-    let userRotationY = 0;
-
-    const graniteConfigs = {
-      preto: { base: '#1a1a1c', flecks: ['#3a3a40', '#0c0c0e', '#585860'] },
-      branco: { base: '#e6e4df', flecks: ['#bdb9b0', '#ffffff', '#8c8881'] },
-      verde: { base: '#182820', flecks: ['#2c4436', '#0d1712', '#4a6957'] },
-      marrom: { base: '#3d281e', flecks: ['#5c3e30', '#21140e', '#856250'] }
-    };
-
-    const textures = {};
-
-    function buildGraniteTexture(key) {
-      const c = document.createElement('canvas');
-      c.width = 256;
-      c.height = 256;
-      const ctx = c.getContext('2d');
-      const cfg = graniteConfigs[key];
-      ctx.fillStyle = cfg.base;
-      ctx.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 2400; i++) {
-        ctx.fillStyle = cfg.flecks[i % cfg.flecks.length];
-        const x = ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1 * 256;
-        const y = ((Math.sin(i * 78.233) * 43758.5453) % 1 + 1) % 1 * 256;
-        const s = (i % 3) + 1;
-        ctx.fillRect(x, y, s, s);
-      }
-      const tex = new THREE.CanvasTexture(c);
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(3, 2);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      return tex;
+/* ---------- Pedras (preços são valores de partida: edite no app) ---------- */
+const STONES={
+  preto:{n:'Preto São Gabriel',p:420,tile:.5,base:'#1a1a1c',fl:['#3a3a40','#0c0c0e','#585860']},
+  branco:{n:'Branco Itaúnas',p:480,tile:.5,base:'#e6e4df',fl:['#bdb9b0','#ffffff','#8c8881']},
+  verde:{n:'Verde Ubatuba',p:450,tile:.5,base:'#182820',fl:['#2c4436','#0d1712','#4a6957']},
+  marrom:{n:'Marrom Café',p:520,tile:.5,base:'#3d281e',fl:['#5c3e30','#21140e','#856250']},
+  carrara:{n:'Mármore Carrara',p:1100,tile:1.2,base:'#ecebe7',vein:'#7f8286'},
+  nero:{n:'Nero Marquina',p:1300,tile:1.2,base:'#131315',vein:'#dcdce0'},
+  custom:{n:'Foto da chapa',p:600,tile:1.4}
+};
+const canv={}, texCache={}, swCache={};
+function makeCanvas(key){
+  const S=STONES[key], c=document.createElement('canvas'); c.width=c.height=512;
+  const x=c.getContext('2d'); let s=key.length*977+7;
+  const R=()=>(s=s*16807%2147483647)/2147483647;
+  x.fillStyle=S.base; x.fillRect(0,0,512,512);
+  if(S.vein){
+    for(let i=0;i<18;i++){
+      let px=R()*512,py=R()*512,a=R()*6.28; x.beginPath(); x.moveTo(px,py);
+      for(let j=0;j<60;j++){a+=(R()-.5)*.7;px+=Math.cos(a)*9;py+=Math.sin(a)*9;x.lineTo(px,py);}
+      x.strokeStyle=S.vein; x.globalAlpha=.15+R()*.35; x.lineWidth=.5+R()*2.5; x.stroke();
     }
+    x.globalAlpha=1;
+  } else {
+    for(let i=0;i<7000;i++){x.fillStyle=S.fl[i%3];const z=1+(i%3);x.fillRect(R()*512,R()*512,z,z);}
+  }
+  return c;
+}
+function getTex(key){
+  if(!STONES[key]||(key==='custom'&&!texCache.custom))key='preto';
+  if(!texCache[key]){
+    canv[key]=makeCanvas(key);
+    const t=new THREE.CanvasTexture(canv[key]);
+    t.wrapS=t.wrapT=THREE.MirroredRepeatWrapping; t.colorSpace=THREE.SRGBColorSpace; t.anisotropy=8;
+    texCache[key]=t;
+  }
+  return texCache[key];
+}
 
-    function createCountertopGeometryGroup(isPreview) {
-      const group = new THREE.Group();
-      const width = Math.max(0.2, parseFloat(widthInput.value) || 1.6);
-      const depth = Math.max(0.2, parseFloat(depthInput.value) || 0.6);
-      const topThickness = 0.02; // 2 cm
-      const skirtHeight = 0.04;  // 4 cm de saia frontal
+/* ---------- Cena ---------- */
+const scene=new THREE.Scene(), bg=new THREE.Color(0x1b1b1f);
+scene.background=bg;
+const camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.01,50);
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled=true;
+document.body.prepend(renderer.domElement);
+scene.environment=new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(),.04).texture;
+scene.add(new THREE.HemisphereLight(0xffffff,0x888899,.5));
+const sun=new THREE.DirectionalLight(0xffffff,.8); sun.position.set(1,3,2); scene.add(sun);
+const grid=new THREE.GridHelper(8,16,0x555560,0x333339); scene.add(grid);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
 
-      const mat = isPreview
-        ? new THREE.MeshStandardMaterial({
-            map: textures[textureSelect.value],
-            transparent: true,
-            opacity: 0.45,
-            roughness: 0.35,
-            metalness: 0.05
-          })
-        : new THREE.MeshStandardMaterial({
-            map: textures[textureSelect.value],
-            roughness: 0.25,
-            metalness: 0.08
-          });
+/* ---------- Peças ---------- */
+const DEF={name:'Bancada',w:160,d:60,t:2,alt:90,fr:0,saia:true,stone:'preto',price:420,yaw:0};
+const lim={w:[20,500],d:[10,300],t:[1,10],alt:[0,250],fr:[0,80],yaw:[0,359],price:[0,99999]};
+let pieces=[],sel=null,placing=null,uid=1,floorY=null,wantPlace=false,wantFloor=false,hitSrc=null,hitReq=false;
+const cfg={perda:15,mo:150,inst:0,cli:''};
 
-      const topGeo = new THREE.BoxGeometry(width, topThickness, depth);
-      const topMesh = new THREE.Mesh(topGeo, mat);
-      topMesh.position.set(0, topThickness / 2, 0);
-      group.add(topMesh);
+function clampPiece(p){for(const k in lim)p[k]=clamp(p[k],lim[k][0],lim[k][1]);}
+function newPiece(o){
+  const p={...DEF,...o,id:uid++,base:null,anchor:null,placed:false,group:null};
+  if(!o.name)p.name='Bancada '+p.id;
+  clampPiece(p); buildGroup(p); pieces.push(p); return p;
+}
+function buildGroup(p){
+  if(p.group){
+    scene.remove(p.group);
+    p.group.traverse(o=>{o.geometry?.dispose();o.material?.map?.dispose();o.material?.dispose();});
+  }
+  const W=p.w/100,D=p.d/100,T=p.t/100,F=p.fr/100,tile=STONES[p.stone]?.tile||.5;
+  const g=new THREE.Group(); g.matrixAutoUpdate=false;
+  const mat=(rw,rh)=>{
+    const t=getTex(p.stone).clone(); t.needsUpdate=true; t.repeat.set(rw/tile,rh/tile);
+    return new THREE.MeshStandardMaterial({map:t,roughness:.22,metalness:.05,envMapIntensity:.9});
+  };
+  const top=new THREE.Mesh(new THREE.BoxGeometry(W,T,D),mat(W,D)); top.position.y=T/2; g.add(top);
+  if(F>0){const f=new THREE.Mesh(new THREE.BoxGeometry(W,F,.02),mat(W,F)); f.position.set(0,T+F/2,-D/2+.01); g.add(f);}
+  if(p.saia){const s=new THREE.Mesh(new THREE.BoxGeometry(W,.04,.02),mat(W,.04)); s.position.set(0,-.02,D/2-.01); g.add(s);}
+  const ol=new THREE.LineSegments(new THREE.EdgesGeometry(top.geometry),new THREE.LineBasicMaterial({color:0x7bd88f,depthTest:false}));
+  ol.position.y=T/2; ol.renderOrder=2; g.add(ol); p.ol=ol;
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({depthTest:false})); sp.renderOrder=3; g.add(sp); p.sp=sp;
+  p.group=g; scene.add(g); paintLabel(p); setGhost(p);
+}
+function paintLabel(p){
+  const c=p.lc||(p.lc=document.createElement('canvas')); c.width=512; c.height=128;
+  const x=c.getContext('2d');
+  x.fillStyle='rgba(0,0,0,.75)'; x.beginPath(); x.roundRect(4,4,504,120,22); x.fill();
+  x.fillStyle='#fff'; x.textAlign='center'; x.font='bold 46px sans-serif';
+  x.fillText(`${fmt(p.w)} × ${fmt(p.d)} cm`,256,56);
+  x.font='31px sans-serif'; x.fillStyle='#e8cf95';
+  x.fillText(`esp. ${fmt(p.t)} cm · topo a ${fmt(p.alt)} cm`,256,100);
+  const sp=p.sp;
+  if(!sp.material.map){const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;sp.material.map=t;sp.material.needsUpdate=true;}
+  else sp.material.map.needsUpdate=true;
+  sp.position.set(0,p.t/100+p.fr/100+.12,0); sp.scale.set(.6,.15,1);
+}
+function setGhost(p){
+  const gh=p===placing;
+  p.group.traverse(o=>{if(o.isMesh){o.material.transparent=gh;o.material.opacity=gh?.5:1;o.material.needsUpdate=true;}});
+  p.ol.visible=p===sel;
+}
+const refreshAll=()=>pieces.forEach(setGhost);
 
-      const skirtGeo = new THREE.BoxGeometry(width, skirtHeight, 0.02);
-      const skirtMesh = new THREE.Mesh(skirtGeo, mat);
-      skirtMesh.position.set(0, -skirtHeight / 2, depth / 2 - 0.01);
-      group.add(skirtMesh);
+/* ---------- Seleção, UI ---------- */
+function select(p){
+  sel=p;
+  if(renderer.xr.isPresenting){placing=p.placed?null:p; status(placing?'Mire numa superfície e toque na tela ou em "Fixar aqui".':'Pedra fixada. Use "Mover" para reposicionar.');}
+  refreshAll(); renderTabs(); fillInputs(); renderStones();
+}
+function renderTabs(){
+  $('#tabs').innerHTML=pieces.map(p=>`<button data-sel="${p.id}" class="chip ${p===sel?'on':''}">${esc(p.name)}</button>`).join('')+'<button data-a="add" class="chip">＋ Pedra</button>';
+}
+const F=(k,l,st='1')=>`<label>${l}<input data-k="${k}" type="number" inputmode="decimal" step="${st}"></label>`;
+$('#medg').innerHTML=`<label class="full">Nome<input data-k="name" type="text"></label>`+F('w','Largura (cm)')+F('d','Profundidade (cm)')+F('t','Espessura (cm)','.5')+F('alt','Altura do topo (cm)')+F('fr','Frontão (cm) — 0 = sem')+`<label class="chk"><input type="checkbox" data-k="saia"> Saia frontal 4 cm</label><label class="full">Giro: <b id="yawV"></b>°<input type="range" data-k="yaw" min="0" max="359"></label>`;
+function fillInputs(){
+  if(!sel)return;
+  $$('[data-k]').forEach(el=>{
+    if(el===document.activeElement)return;
+    const v=sel[el.dataset.k]; if(el.type==='checkbox')el.checked=!!v; else el.value=v??'';
+  });
+  $$('[data-s]').forEach(el=>{if(el!==document.activeElement)el.value=cfg[el.dataset.s]??'';});
+  $('#yawV').textContent=sel.yaw;
+}
+function renderStones(){
+  $('#stones').innerHTML=Object.keys(STONES).map(k=>{
+    let bgi='';
+    if(k==='custom'){bgi=STONES.custom.url?`url(${STONES.custom.url})`:'';}
+    else{getTex(k); swCache[k]=swCache[k]||canv[k].toDataURL('image/jpeg',.5); bgi=`url(${swCache[k]})`;}
+    return `<div class="sw ${sel&&sel.stone===k?'on':''}" data-st="${k}"><i style="background-image:${bgi}"></i>${STONES[k].n}</div>`;
+  }).join('');
+}
 
-      if (isPreview) {
-        const edgesGeo = new THREE.EdgesGeometry(topGeo);
-        const edgesMat = new THREE.LineBasicMaterial({ color: 0x30d158 });
-        const outline = new THREE.LineSegments(edgesGeo, edgesMat);
-        outline.position.copy(topMesh.position);
-        group.add(outline);
-      }
+sheet.addEventListener('input',e=>{
+  const el=e.target;
+  if(el.dataset.k&&sel){
+    const k=el.dataset.k, v=el.type==='checkbox'?el.checked:el.type==='text'?el.value:parseFloat(el.value);
+    if(typeof v==='number'&&isNaN(v))return;
+    sel[k]=v; clampPiece(sel);
+    if(['w','d','t','fr','saia'].includes(k))buildGroup(sel); else paintLabel(sel);
+    if(k==='name')renderTabs();
+    $('#yawV').textContent=sel.yaw; renderBudget(); save();
+  }
+  if(el.dataset.s){cfg[el.dataset.s]=el.type==='text'?el.value:(parseFloat(el.value)||0);renderBudget();save();}
+});
+sheet.addEventListener('change',fillInputs);
+sheet.addEventListener('click',e=>{
+  const b=e.target.closest('[data-sel],[data-a],[data-tab],[data-st]'); if(!b)return;
+  const d=b.dataset;
+  if(d.sel)select(pieces.find(p=>p.id==d.sel));
+  else if(d.tab){$$('.tab').forEach(t=>t.hidden=t.id!==d.tab);$$('.seg button').forEach(x=>x.classList.toggle('on',x===b));if(d.tab==='orc')renderBudget();}
+  else if(d.st){
+    if(d.st==='custom'&&!texCache.custom){$('#file').click();return;}
+    sel.stone=d.st; sel.price=STONES[d.st].p; buildGroup(sel); renderStones(); fillInputs(); renderBudget(); save();
+  }
+  else if(d.a==='add'||d.a==='dup'){
+    const o=d.a==='dup'?{...sel,name:sel.name+' (cópia)'}:{};
+    const p=newPiece(o); select(p); renderBudget(); save();
+  }
+  else if(d.a==='del'){
+    if(pieces.length<2)return status('Mantenha ao menos uma pedra no projeto.');
+    const p=sel; p.anchor?.delete?.(); scene.remove(p.group); pieces=pieces.filter(x=>x!==p);
+    if(placing===p)placing=null; select(pieces[0]); renderBudget(); save();
+  }
+});
+$('#bFile').onclick=()=>$('#file').click();
+$('#file').onchange=e=>{
+  const f=e.target.files[0]; if(!f)return;
+  const img=new Image();
+  img.onload=()=>{
+    const t=new THREE.Texture(img); t.wrapS=t.wrapT=THREE.MirroredRepeatWrapping; t.colorSpace=THREE.SRGBColorSpace; t.anisotropy=8; t.needsUpdate=true;
+    texCache.custom=t; STONES.custom.url=img.src; sel.stone='custom'; buildGroup(sel); renderStones(); fillInputs(); save();
+  };
+  img.src=URL.createObjectURL(f);
+};
+$('#bTog').onclick=()=>{body.hidden=!body.hidden;$('#bTog').textContent=body.hidden?'Editar ▴':'Recolher ▾';};
+[hud,sheet].forEach(c=>c.addEventListener('beforexrselect',e=>e.preventDefault()));
 
-      group.rotation.y = userRotationY;
-      return group;
-    }
+/* ---------- Orçamento ---------- */
+function calc(){
+  let area=0,mat=0,mo=0;
+  const rows=pieces.map(p=>{
+    const W=p.w/100, a=W*p.d/100+W*p.fr/100+(p.saia?W*.04:0);
+    const m=a*p.price*(1+cfg.perda/100), l=a*cfg.mo;
+    area+=a; mat+=m; mo+=l; return {p,a,m,l};
+  });
+  return {rows,area,mat,mo,total:mat+mo+cfg.inst};
+}
+function renderBudget(){
+  const c=calc();
+  $('#tbl').innerHTML=c.rows.map(r=>`<tr><td>${esc(r.p.name)}<br><small>${fmt(r.p.w)}×${fmt(r.p.d)} cm · esp. ${fmt(r.p.t)} · ${STONES[r.p.stone]?.n||''}</small></td><td>${m2(r.a)}<br>${brl(r.m+r.l)}</td></tr>`).join('')
+   +`<tr><td>Material (+${cfg.perda}% perda)</td><td>${brl(c.mat)}</td></tr><tr><td>Mão de obra</td><td>${brl(c.mo)}</td></tr>`
+   +(cfg.inst?`<tr><td>Instalação / frete</td><td>${brl(cfg.inst)}</td></tr>`:'')
+   +`<tr class="tot"><td>Total · ${m2(c.area)}</td><td>${brl(c.total)}</td></tr>`;
+}
+function report(){
+  const c=calc(), L=[`ORÇAMENTO DE MARMORARIA${cfg.cli?' — '+cfg.cli:''}`,''];
+  c.rows.forEach(r=>{const p=r.p;L.push(`• ${p.name}: ${fmt(p.w)}×${fmt(p.d)} cm, esp. ${fmt(p.t)} cm${p.fr?', frontão '+fmt(p.fr)+' cm':''} — ${STONES[p.stone]?.n} — ${m2(r.a)} — ${brl(r.m+r.l)}`);});
+  L.push('',`Área total: ${m2(c.area)}`,`Material (+${cfg.perda}% perda): ${brl(c.mat)}`,`Mão de obra: ${brl(c.mo)}`);
+  if(cfg.inst)L.push(`Instalação/frete: ${brl(cfg.inst)}`);
+  L.push(`TOTAL: ${brl(c.total)}`); return L.join('\n');
+}
+$('#bShare').onclick=()=>{const t=report();navigator.share?navigator.share({text:t}).catch(()=>{}):window.open('https://wa.me/?text='+encodeURIComponent(t));};
+$('#bCopy').onclick=()=>navigator.clipboard?.writeText(report()).then(()=>status('Orçamento copiado.'));
 
-    function rebuildMeshes() {
-      const pos = countertopGroup ? countertopGroup.position.clone() : new THREE.Vector3();
-      const wasPlaced = isPlaced;
+function save(){
+  try{localStorage.setItem('marm-v1',JSON.stringify({cfg,pieces:pieces.map(({name,w,d,t,alt,fr,saia,stone,price,yaw})=>({name,w,d,t,alt,fr,saia,stone,price,yaw}))}));}catch{}
+}
 
-      if (previewGroup) {
-        previewGroup.traverse(obj => {
-          if (obj.geometry) obj.geometry.dispose();
-          if (obj.material) obj.material.dispose();
-        });
-        scene.remove(previewGroup);
-      }
+/* ---------- Loop: prévia 3D e AR ---------- */
+const tmp=new THREE.Matrix4(), RY=new THREE.Matrix4(), orb={yaw:.5,pitch:.35,dist:3.2}, ptrs=new Map();
+const cv=renderer.domElement;
+cv.addEventListener('pointerdown',e=>{ptrs.set(e.pointerId,e);cv.setPointerCapture(e.pointerId);});
+cv.addEventListener('pointermove',e=>{
+  const pv=ptrs.get(e.pointerId); if(!pv)return;
+  if(ptrs.size===1){orb.yaw-=(e.clientX-pv.clientX)*.006;orb.pitch=clamp(orb.pitch+(e.clientY-pv.clientY)*.006,.05,1.5);}
+  else{const o=[...ptrs.values()].find(x=>x.pointerId!==e.pointerId);
+    const d0=Math.hypot(pv.clientX-o.clientX,pv.clientY-o.clientY),d1=Math.hypot(e.clientX-o.clientX,e.clientY-o.clientY);
+    if(d1>0)orb.dist=clamp(orb.dist*d0/d1,.8,12);}
+  ptrs.set(e.pointerId,e);
+});
+['pointerup','pointercancel'].forEach(n=>cv.addEventListener(n,e=>ptrs.delete(e.pointerId)));
+cv.addEventListener('wheel',e=>{orb.dist=clamp(orb.dist*(1+e.deltaY*.001),.8,12);},{passive:true});
 
-      if (countertopGroup) {
-        countertopGroup.traverse(obj => {
-          if (obj.geometry) obj.geometry.dispose();
-          if (obj.material) obj.material.dispose();
-        });
-        scene.remove(countertopGroup);
-      }
+function layoutPreview(){
+  const tot=pieces.reduce((s,p)=>s+p.w/100+.15,-.15); let cx=-tot/2;
+  for(const p of pieces){const W=p.w/100;p.base=(p.base||new THREE.Matrix4()).makeTranslation(cx+W/2,p.alt/100-p.t/100,0);cx+=W+.15;}
+  camera.position.set(orb.dist*Math.sin(orb.yaw)*Math.cos(orb.pitch),.8+orb.dist*Math.sin(orb.pitch),orb.dist*Math.cos(orb.yaw)*Math.cos(orb.pitch));
+  camera.lookAt(0,.8,0);
+}
+function commit(hit){
+  const p=placing; p.placed=true; placing=null; setGhost(p);
+  if(hit.createAnchor)hit.createAnchor().then(a=>{p.anchor=a;}).catch(()=>status('Âncora indisponível: a pedra fica fixa no mapa do aparelho.'));
+  if(floorY!==null)p.alt=clamp(Math.round((p.base.elements[13]-floorY)*100+p.t),0,250);
+  fillInputs(); paintLabel(p); renderBudget(); save();
+  status('Pedra fixada e ancorada. Toque em outra aba para posicionar a próxima pedra.');
+}
+function xrFrame(frame){
+  const ref=renderer.xr.getReferenceSpace(), s=renderer.xr.getSession();
+  if(!hitReq){hitReq=true;s.requestReferenceSpace('viewer').then(v=>s.requestHitTestSource({space:v})).then(h=>{hitSrc=h;}).catch(()=>status('Detecção de superfície indisponível neste aparelho.'));}
+  let hit=null,pose=null;
+  if(hitSrc){hit=frame.getHitTestResults(hitSrc)[0]||null;pose=hit&&hit.getPose(ref);}
+  if(pose){
+    tmp.fromArray(pose.transform.matrix);
+    if(wantFloor){floorY=tmp.elements[13];status('Piso marcado. As alturas serão medidas a partir dele.');}
+    if(placing)placing.base=(placing.base||new THREE.Matrix4()).copy(tmp);
+  } else {
+    if(wantFloor)status('Aponte para o piso e toque em "Marcar piso" de novo.');
+    if(placing)placing.base=null;
+  }
+  if(wantPlace){if(placing&&pose)commit(hit);else status('Superfície não detectada. Mova o celular devagar.');}
+  wantPlace=wantFloor=false;
+  for(const p of pieces)if(p.anchor){const ps=frame.getPose(p.anchor.anchorSpace,ref);if(ps)p.base.fromArray(ps.transform.matrix);}
+}
+function render(_,frame){
+  if(!renderer.xr.isPresenting)layoutPreview(); else if(frame)xrFrame(frame);
+  for(const p of pieces){
+    const has=!!p.base; p.group.visible=has;
+    if(has){RY.makeRotationY(p.yaw*Math.PI/180);p.group.matrix.multiplyMatrices(p.base,RY);p.group.matrixWorldNeedsUpdate=true;}
+  }
+  renderer.render(scene,camera);
+}
+renderer.setAnimationLoop(render);
 
-      previewGroup = createCountertopGeometryGroup(true);
-      previewGroup.matrixAutoUpdate = false;
-      previewGroup.visible = false;
-      scene.add(previewGroup);
+/* ---------- Sessão AR ---------- */
+const arOnly=['bPlace','bMove','bFloor'];
+async function startAR(){
+  try{
+    const s=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['dom-overlay','anchors'],domOverlay:{root:$('#overlay')}});
+    renderer.xr.setReferenceSpaceType('local'); await renderer.xr.setSession(s);
+  }catch(e){status('Não foi possível iniciar o AR: '+e.message);}
+}
+renderer.xr.addEventListener('sessionstart',()=>{
+  const s=renderer.xr.getSession(); hitSrc=null;hitReq=false;floorY=null;
+  pieces.forEach(p=>{p.base=null;p.anchor=null;p.placed=false;});
+  scene.background=null; grid.visible=false;
+  $('#bAR').hidden=true; arOnly.forEach(i=>$('#'+i).hidden=false);
+  body.hidden=true; $('#bTog').textContent='Editar ▴';
+  s.addEventListener('select',()=>{if(placing)wantPlace=true;});
+  select(sel);
+  status('1) Marque o piso (opcional, mede a altura). 2) Mire na bancada e toque para fixar. 3) Repita em cada aba.');
+});
+renderer.xr.addEventListener('sessionend',()=>{
+  hitSrc=null;hitReq=false;placing=null;
+  pieces.forEach(p=>{p.base=null;p.anchor=null;p.placed=false;});
+  scene.background=bg; grid.visible=true;
+  $('#bAR').hidden=false; arOnly.forEach(i=>$('#'+i).hidden=true);
+  body.hidden=false; $('#bTog').textContent='Recolher ▾';
+  refreshAll(); status('Sessão AR encerrada. Modo 3D ativo: arraste para girar, pince para aproximar.');
+});
+$('#bAR').onclick=startAR;
+$('#bPlace').onclick=()=>{wantPlace=true;};
+$('#bFloor').onclick=()=>{wantFloor=true;};
+$('#bMove').onclick=()=>{
+  if(!sel)return; sel.anchor?.delete?.(); sel.anchor=null; sel.placed=false; placing=sel; refreshAll();
+  status('Mire na nova posição e toque para fixar.');
+};
 
-      countertopGroup = createCountertopGeometryGroup(false);
-      countertopGroup.position.copy(pos);
-      countertopGroup.visible = wasPlaced;
-      scene.add(countertopGroup);
-    }
+/* ---------- Início ---------- */
+try{
+  const s=JSON.parse(localStorage.getItem('marm-v1')||'null');
+  if(s){Object.assign(cfg,s.cfg||{});(s.pieces||[]).forEach(o=>newPiece(o));}
+}catch{}
+if(!pieces.length)newPiece({name:'Bancada 1'});
+select(pieces[0]); renderBudget();
 
-    function init() {
-      scene = new THREE.Scene();
-      camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
-
-      const hemiLight = new THREE.HemisphereLight(0xffffff, 0xbbbbff, 1.4);
-      hemiLight.position.set(0.5, 1, 0.25);
-      scene.add(hemiLight);
-
-      const dirLight = new THREE.DirectionalLight(0xffffff, 1.1);
-      dirLight.position.set(1, 3, 2);
-      scene.add(dirLight);
-
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-      renderer.setPixelRatio(window.devicePixelRatio);
-      renderer.setSize(window.innerWidth, window.innerHeight);
-      renderer.xr.enabled = true;
-      document.body.appendChild(renderer.domElement);
-
-      Object.keys(graniteConfigs).forEach(k => {
-        textures[k] = buildGraniteTexture(k);
-      });
-
-      rebuildMeshes();
-
-      window.addEventListener('resize', () => {
-        camera.aspect = window.innerWidth / window.innerHeight;
-        camera.updateProjectionMatrix();
-        renderer.setSize(window.innerWidth, window.innerHeight);
-      });
-
-      checkXRSupport();
-    }
-
-    async function checkXRSupport() {
-      if (!('xr' in navigator)) {
-        hud.textContent = 'WebXR não disponível neste navegador. Use o Chrome no Android (com Google Play Services para RA).';
-        arBtn.disabled = true;
-        return;
-      }
-      try {
-        const supported = await navigator.xr.isSessionSupported('immersive-ar');
-        if (supported) {
-          hud.textContent = 'Dispositivo compatível! Toque em "Iniciar AR (WebXR)" para ver a prévia da bancada na superfície.';
-        } else {
-          hud.textContent = 'Sessão immersive-ar não suportada neste aparelho/navegador.';
-          arBtn.disabled = true;
-        }
-      } catch (err) {
-        hud.textContent = 'Erro ao verificar WebXR: certifique-se de abrir via HTTPS.';
-        arBtn.disabled = true;
-      }
-    }
-
-    async function startARSession() {
-      try {
-        const session = await navigator.xr.requestSession('immersive-ar', {
-          requiredFeatures: ['hit-test'],
-          optionalFeatures: ['dom-overlay'],
-          domOverlay: { root: overlay }
-        });
-
-        renderer.xr.setReferenceSpaceType('local');
-        await renderer.xr.setSession(session);
-
-        arBtn.style.display = 'none';
-        placeBtn.style.display = 'inline-block';
-        resetBtn.style.display = 'inline-block';
-        hud.textContent = 'Mova o celular para alinhar a prévia semitransparente da bancada e toque em "Fixar Aqui".';
-
-        session.addEventListener('end', () => {
-          hitTestSourceRequested = false;
-          hitTestSource = null;
-          isPlaced = false;
-          previewGroup.visible = false;
-          countertopGroup.visible = false;
-          arBtn.style.display = 'inline-block';
-          placeBtn.style.display = 'none';
-          resetBtn.style.display = 'none';
-          hud.textContent = 'Sessão AR encerrada. Toque em "Iniciar AR (WebXR)" para abrir novamente.';
-        });
-
-        renderer.setAnimationLoop(render);
-      } catch (err) {
-        hud.textContent = 'Não foi possível iniciar a sessão WebXR AR: ' + err.message;
-      }
-    }
-
-    function placeCountertop() {
-      if (!previewGroup.visible) {
-        hud.textContent = 'Superfície ainda não detectada. Aponte para a bancada/gabinete e mova o celular devagar.';
-        return;
-      }
-      const pos = new THREE.Vector3();
-      const quat = new THREE.Quaternion();
-      const scale = new THREE.Vector3();
-      previewGroup.matrix.decompose(pos, quat, scale);
-
-      countertopGroup.position.copy(pos);
-      countertopGroup.rotation.set(0, userRotationY, 0);
-      countertopGroup.visible = true;
-      isPlaced = true;
-      previewGroup.visible = false;
-      hud.textContent = 'Bancada fixada no espaço! Você pode andar ao redor, ajustar L/P, girar ou tocar em "Reposicionar".';
-    }
-
-    function resetPlacement() {
-      isPlaced = false;
-      countertopGroup.visible = false;
-      hud.textContent = 'Prévia reativada: alinhe a bancada semitransparente e toque em "Fixar Aqui".';
-    }
-
-    function render(timestamp, frame) {
-      if (frame) {
-        const referenceSpace = renderer.xr.getReferenceSpace();
-        const session = renderer.xr.getSession();
-
-        if (!hitTestSourceRequested) {
-          session.requestReferenceSpace('viewer').then((viewerSpace) => {
-            session.requestHitTestSource({ space: viewerSpace }).then((source) => {
-              hitTestSource = source;
-            });
-          });
-          hitTestSourceRequested = true;
-        }
-
-        if (hitTestSource && !isPlaced) {
-          const hitTestResults = frame.getHitTestResults(hitTestSource);
-          if (hitTestResults.length > 0) {
-            const hit = hitTestResults[0];
-            const pose = hit.getPose(referenceSpace);
-            previewGroup.visible = true;
-
-            const hitMatrix = new THREE.Matrix4().fromArray(pose.transform.matrix);
-            const rotMatrix = new THREE.Matrix4().makeRotationY(userRotationY);
-            previewGroup.matrix.multiplyMatrices(hitMatrix, rotMatrix);
-          } else {
-            previewGroup.visible = false;
-          }
-        }
-      }
-      renderer.render(scene, camera);
-    }
-
-    arBtn.addEventListener('click', startARSession);
-    placeBtn.addEventListener('click', placeCountertop);
-    resetBtn.addEventListener('click', resetPlacement);
-    textureSelect.addEventListener('change', rebuildMeshes);
-    widthInput.addEventListener('change', rebuildMeshes);
-    depthInput.addEventListener('change', rebuildMeshes);
-    rotateBtn.addEventListener('click', () => {
-      userRotationY += THREE.MathUtils.degToRad(15);
-      if (countertopGroup) {
-        countertopGroup.rotation.y = userRotationY;
-      }
-    });
-
-    init();
-  </script>
+(async()=>{
+  const fallback='Modo 3D: arraste para girar, pince para aproximar. ';
+  if(!('xr' in navigator)){$('#bAR').disabled=true;return status(fallback+'AR indisponível neste navegador (use o Chrome no Android, via HTTPS).');}
+  try{
+    const ok=await navigator.xr.isSessionSupported('immersive-ar');
+    if(ok)status(fallback+'Toque em "Iniciar AR" para ver as pedras no ambiente.');
+    else{$('#bAR').disabled=true;status(fallback+'AR não suportado neste aparelho.');}
+  }catch{$('#bAR').disabled=true;status(fallback+'Abra via HTTPS para habilitar o AR.');}
+})();
+</script>
 </body>
 </html>
