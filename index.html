@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Simulador de Bancada de Granito WebXR</title>
+  <title>Simulador de Bancada de Granito WebXR v2</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { background: #111; color: #fff; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
@@ -57,7 +57,7 @@
     const resetBtn = document.getElementById('resetBtn');
 
     let camera, scene, renderer;
-    let reticle, countertopGroup;
+    let previewGroup, countertopGroup;
     let hitTestSource = null;
     let hitTestSourceRequested = false;
     let isPlaced = false;
@@ -95,6 +95,80 @@
       return tex;
     }
 
+    function createCountertopGeometryGroup(isPreview) {
+      const group = new THREE.Group();
+      const width = Math.max(0.2, parseFloat(widthInput.value) || 1.6);
+      const depth = Math.max(0.2, parseFloat(depthInput.value) || 0.6);
+      const topThickness = 0.02; // 2 cm
+      const skirtHeight = 0.04;  // 4 cm de saia frontal
+
+      const mat = isPreview
+        ? new THREE.MeshStandardMaterial({
+            map: textures[textureSelect.value],
+            transparent: true,
+            opacity: 0.45,
+            roughness: 0.35,
+            metalness: 0.05
+          })
+        : new THREE.MeshStandardMaterial({
+            map: textures[textureSelect.value],
+            roughness: 0.25,
+            metalness: 0.08
+          });
+
+      const topGeo = new THREE.BoxGeometry(width, topThickness, depth);
+      const topMesh = new THREE.Mesh(topGeo, mat);
+      topMesh.position.set(0, topThickness / 2, 0);
+      group.add(topMesh);
+
+      const skirtGeo = new THREE.BoxGeometry(width, skirtHeight, 0.02);
+      const skirtMesh = new THREE.Mesh(skirtGeo, mat);
+      skirtMesh.position.set(0, -skirtHeight / 2, depth / 2 - 0.01);
+      group.add(skirtMesh);
+
+      if (isPreview) {
+        const edgesGeo = new THREE.EdgesGeometry(topGeo);
+        const edgesMat = new THREE.LineBasicMaterial({ color: 0x30d158 });
+        const outline = new THREE.LineSegments(edgesGeo, edgesMat);
+        outline.position.copy(topMesh.position);
+        group.add(outline);
+      }
+
+      group.rotation.y = userRotationY;
+      return group;
+    }
+
+    function rebuildMeshes() {
+      const pos = countertopGroup ? countertopGroup.position.clone() : new THREE.Vector3();
+      const wasPlaced = isPlaced;
+
+      if (previewGroup) {
+        previewGroup.traverse(obj => {
+          if (obj.geometry) obj.geometry.dispose();
+          if (obj.material) obj.material.dispose();
+        });
+        scene.remove(previewGroup);
+      }
+
+      if (countertopGroup) {
+        countertopGroup.traverse(obj => {
+          if (obj.geometry) obj.geometry.dispose();
+          if (obj.material) obj.material.dispose();
+        });
+        scene.remove(countertopGroup);
+      }
+
+      previewGroup = createCountertopGeometryGroup(true);
+      previewGroup.matrixAutoUpdate = false;
+      previewGroup.visible = false;
+      scene.add(previewGroup);
+
+      countertopGroup = createCountertopGeometryGroup(false);
+      countertopGroup.position.copy(pos);
+      countertopGroup.visible = wasPlaced;
+      scene.add(countertopGroup);
+    }
+
     function init() {
       scene = new THREE.Scene();
       camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
@@ -117,19 +191,7 @@
         textures[k] = buildGraniteTexture(k);
       });
 
-      // Retículo de detecção de superfície
-      const ringGeo = new THREE.RingGeometry(0.08, 0.11, 32).rotateX(-Math.PI / 2);
-      const ringMat = new THREE.MeshBasicMaterial({ color: 0x30d158, side: THREE.DoubleSide });
-      reticle = new THREE.Mesh(ringGeo, ringMat);
-      reticle.matrixAutoUpdate = false;
-      reticle.visible = false;
-      scene.add(reticle);
-
-      // Grupo da bancada 3D (tampo + saia frontal)
-      countertopGroup = new THREE.Group();
-      countertopGroup.visible = false;
-      scene.add(countertopGroup);
-      rebuildCountertopMesh();
+      rebuildMeshes();
 
       window.addEventListener('resize', () => {
         camera.aspect = window.innerWidth / window.innerHeight;
@@ -138,39 +200,6 @@
       });
 
       checkXRSupport();
-    }
-
-    function rebuildCountertopMesh() {
-      while (countertopGroup.children.length > 0) {
-        const child = countertopGroup.children[0];
-        child.geometry.dispose();
-        countertopGroup.remove(child);
-      }
-
-      const width = Math.max(0.2, parseFloat(widthInput.value) || 1.6);
-      const depth = Math.max(0.2, parseFloat(depthInput.value) || 0.6);
-      const topThickness = 0.02; // 2 cm
-      const skirtHeight = 0.04;  // 4 cm de saia frontal
-
-      const mat = new THREE.MeshStandardMaterial({
-        map: textures[textureSelect.value],
-        roughness: 0.25,
-        metalness: 0.08
-      });
-
-      // Tampo principal
-      const topGeo = new THREE.BoxGeometry(width, topThickness, depth);
-      const topMesh = new THREE.Mesh(topGeo, mat);
-      topMesh.position.set(0, topThickness / 2, 0);
-      countertopGroup.add(topMesh);
-
-      // Saia frontal (+Z)
-      const skirtGeo = new THREE.BoxGeometry(width, skirtHeight, 0.02);
-      const skirtMesh = new THREE.Mesh(skirtGeo, mat);
-      skirtMesh.position.set(0, -skirtHeight / 2, depth / 2 - 0.01);
-      countertopGroup.add(skirtMesh);
-
-      countertopGroup.rotation.y = userRotationY;
     }
 
     async function checkXRSupport() {
@@ -182,9 +211,9 @@
       try {
         const supported = await navigator.xr.isSessionSupported('immersive-ar');
         if (supported) {
-          hud.textContent = 'Dispositivo compatível! Toque em "Iniciar AR (WebXR)" e aponte a câmera para o gabinete ou piso.';
+          hud.textContent = 'Dispositivo compatível! Toque em "Iniciar AR (WebXR)" para ver a prévia da bancada na superfície.';
         } else {
-          hud.textContent = 'Sessão immersive-ar não suportada neste aparelho/navegador (ex.: iOS Safari não suporta WebXR AR).';
+          hud.textContent = 'Sessão immersive-ar não suportada neste aparelho/navegador.';
           arBtn.disabled = true;
         }
       } catch (err) {
@@ -207,12 +236,14 @@
         arBtn.style.display = 'none';
         placeBtn.style.display = 'inline-block';
         resetBtn.style.display = 'inline-block';
-        hud.textContent = 'Mova o celular lentamente apontando para a superfície até surgir o anel verde. Depois toque em "Fixar Aqui".';
+        hud.textContent = 'Mova o celular para alinhar a prévia semitransparente da bancada e toque em "Fixar Aqui".';
 
         session.addEventListener('end', () => {
           hitTestSourceRequested = false;
           hitTestSource = null;
           isPlaced = false;
+          previewGroup.visible = false;
+          countertopGroup.visible = false;
           arBtn.style.display = 'inline-block';
           placeBtn.style.display = 'none';
           resetBtn.style.display = 'none';
@@ -226,27 +257,27 @@
     }
 
     function placeCountertop() {
-      if (!reticle.visible) {
-        hud.textContent = 'Superfície ainda não detectada. Aponte para uma área iluminada e mova o celular devagar.';
+      if (!previewGroup.visible) {
+        hud.textContent = 'Superfície ainda não detectada. Aponte para a bancada/gabinete e mova o celular devagar.';
         return;
       }
       const pos = new THREE.Vector3();
       const quat = new THREE.Quaternion();
       const scale = new THREE.Vector3();
-      reticle.matrix.decompose(pos, quat, scale);
+      previewGroup.matrix.decompose(pos, quat, scale);
 
       countertopGroup.position.copy(pos);
       countertopGroup.rotation.set(0, userRotationY, 0);
       countertopGroup.visible = true;
       isPlaced = true;
-      reticle.visible = false;
-      hud.textContent = 'Bancada fixada no espaço real! Você pode andar ao redor, ajustar medidas (L/P) ou girar.';
+      previewGroup.visible = false;
+      hud.textContent = 'Bancada fixada no espaço! Você pode andar ao redor, ajustar L/P, girar ou tocar em "Reposicionar".';
     }
 
     function resetPlacement() {
       isPlaced = false;
       countertopGroup.visible = false;
-      hud.textContent = 'Aponte para a superfície até o anel verde aparecer e toque em "Fixar Aqui".';
+      hud.textContent = 'Prévia reativada: alinhe a bancada semitransparente e toque em "Fixar Aqui".';
     }
 
     function render(timestamp, frame) {
@@ -268,10 +299,13 @@
           if (hitTestResults.length > 0) {
             const hit = hitTestResults[0];
             const pose = hit.getPose(referenceSpace);
-            reticle.visible = true;
-            reticle.matrix.fromArray(pose.transform.matrix);
+            previewGroup.visible = true;
+
+            const hitMatrix = new THREE.Matrix4().fromArray(pose.transform.matrix);
+            const rotMatrix = new THREE.Matrix4().makeRotationY(userRotationY);
+            previewGroup.matrix.multiplyMatrices(hitMatrix, rotMatrix);
           } else {
-            reticle.visible = false;
+            previewGroup.visible = false;
           }
         }
       }
@@ -281,12 +315,14 @@
     arBtn.addEventListener('click', startARSession);
     placeBtn.addEventListener('click', placeCountertop);
     resetBtn.addEventListener('click', resetPlacement);
-    textureSelect.addEventListener('change', rebuildCountertopMesh);
-    widthInput.addEventListener('change', rebuildCountertopMesh);
-    depthInput.addEventListener('change', rebuildCountertopMesh);
+    textureSelect.addEventListener('change', rebuildMeshes);
+    widthInput.addEventListener('change', rebuildMeshes);
+    depthInput.addEventListener('change', rebuildMeshes);
     rotateBtn.addEventListener('click', () => {
       userRotationY += THREE.MathUtils.degToRad(15);
-      countertopGroup.rotation.y = userRotationY;
+      if (countertopGroup) {
+        countertopGroup.rotation.y = userRotationY;
+      }
     });
 
     init();
