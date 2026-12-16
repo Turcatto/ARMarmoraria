@@ -51,8 +51,7 @@ small{color:var(--mut)}
     <div class="row" id="tabs"></div>
     <div class="row">
       <button id="bAR" class="pri">Iniciar AR</button>
-      <button id="bPlace" class="ok" hidden>Fixar aqui</button>
-      <button id="bMove" hidden>Mover</button>
+      <button id="bPlace" class="ok" hidden>Trazer ao centro</button>
       <button id="bFloor" hidden>Marcar piso</button>
       <button id="bTog">Recolher ▾</button>
     </div>
@@ -158,7 +157,7 @@ addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updat
 /* ---------- Peças ---------- */
 const DEF={name:'Bancada',w:160,d:60,t:2,alt:90,fr:0,saia:true,stone:'preto',price:420,yaw:0};
 const lim={w:[20,500],d:[10,300],t:[1,10],alt:[0,250],fr:[0,80],yaw:[0,359],price:[0,99999]};
-let pieces=[],sel=null,placing=null,uid=1,floorY=null,wantPlace=false,wantFloor=false,hitSrc=null,hitReq=false;
+let pieces=[],sel=null,placing=null,uid=1,floorY=null,wantPlace=false,wantFloor=false,hitSrc=null,hitReq=false,drag=null,tHit=null;
 const cfg={perda:15,mo:150,inst:0,cli:''};
 
 function clampPiece(p){for(const k in lim)p[k]=clamp(p[k],lim[k][0],lim[k][1]);}
@@ -209,7 +208,7 @@ const refreshAll=()=>pieces.forEach(setGhost);
 /* ---------- Seleção, UI ---------- */
 function select(p){
   sel=p;
-  if(renderer.xr.isPresenting){placing=p.placed?null:p; status(placing?'Mire numa superfície e toque na tela ou em "Fixar aqui".':'Pedra fixada. Use "Mover" para reposicionar.');}
+  if(renderer.xr.isPresenting){placing=p.placed?null:p; status(placing?'Mire numa superfície horizontal: a pedra aparece ali.':'Arraste a pedra com o dedo para posicioná-la.');}
   refreshAll(); renderTabs(); fillInputs(); renderStones();
 }
 function renderTabs(){
@@ -332,29 +331,47 @@ function layoutPreview(){
   camera.position.set(orb.dist*Math.sin(orb.yaw)*Math.cos(orb.pitch),.8+orb.dist*Math.sin(orb.pitch),orb.dist*Math.cos(orb.yaw)*Math.cos(orb.pitch));
   camera.lookAt(0,.8,0);
 }
-function commit(hit){
-  const p=placing; p.placed=true; placing=null; setGhost(p);
-  if(hit.createAnchor)hit.createAnchor().then(a=>{p.anchor=a;}).catch(()=>status('Âncora indisponível: a pedra fica fixa no mapa do aparelho.'));
-  if(floorY!==null)p.alt=clamp(Math.round((p.base.elements[13]-floorY)*100+p.t),0,250);
-  fillInputs(); paintLabel(p); renderBudget(); save();
-  status('Pedra fixada e ancorada. Toque em outra aba para posicionar a próxima pedra.');
+const rc=new THREE.Raycaster(), pl=new THREE.Plane(new THREE.Vector3(0,1,0)), pt=new THREE.Vector3(), qq=new THREE.Quaternion();
+function rayOf(frame,src,ref){
+  const ps=frame.getPose(src.targetRaySpace,ref); if(!ps)return null;
+  const o=ps.transform.position,q=ps.transform.orientation;
+  rc.ray.origin.set(o.x,o.y,o.z); rc.ray.direction.set(0,0,-1).applyQuaternion(qq.set(q.x,q.y,q.z,q.w)); return rc.ray;
 }
+function putAt(p,m){p.base=(p.base||new THREE.Matrix4()).makeTranslation(m[12],m[13],m[14]);}
+function anchorAt(frame,p){
+  const e=p.base.elements; p.anchor?.delete?.(); p.anchor=null;
+  if(!frame.createAnchor)return status('Âncora indisponível: a pedra fica fixa no mapa do aparelho.');
+  frame.createAnchor(new XRRigidTransform({x:e[12],y:e[13],z:e[14]},{x:0,y:0,z:0,w:1}),renderer.xr.getReferenceSpace()).then(a=>{p.anchor=a;}).catch(()=>status('Âncora indisponível: a pedra fica fixa no mapa do aparelho.'));
+}
+function altFromFloor(p){return clamp(Math.round((p.base.elements[13]-floorY)*100+p.t),0,250);}
 function xrFrame(frame){
   const ref=renderer.xr.getReferenceSpace(), s=renderer.xr.getSession();
-  if(!hitReq){hitReq=true;s.requestReferenceSpace('viewer').then(v=>s.requestHitTestSource({space:v})).then(h=>{hitSrc=h;}).catch(()=>status('Detecção de superfície indisponível neste aparelho.'));}
-  let hit=null,pose=null;
-  if(hitSrc){hit=frame.getHitTestResults(hitSrc)[0]||null;pose=hit&&hit.getPose(ref);}
-  if(pose){
-    tmp.fromArray(pose.transform.matrix);
-    if(wantFloor){floorY=tmp.elements[13];status('Piso marcado. As alturas serão medidas a partir dele.');}
-    if(placing)placing.base=(placing.base||new THREE.Matrix4()).copy(tmp);
-  } else {
-    if(wantFloor)status('Aponte para o piso e toque em "Marcar piso" de novo.');
-    if(placing)placing.base=null;
+  if(!hitReq){hitReq=true;
+    s.requestReferenceSpace('viewer').then(v=>s.requestHitTestSource({space:v})).then(h=>{hitSrc=h;}).catch(()=>status('Detecção de superfície indisponível neste aparelho.'));
+    s.requestHitTestSourceForTransientInput?.({profile:'generic-touchscreen'}).then(h=>{tHit=h;}).catch(()=>{});
   }
-  if(wantPlace){if(placing&&pose)commit(hit);else status('Superfície não detectada. Mova o celular devagar.');}
+  let m=null;
+  if(hitSrc){const h=frame.getHitTestResults(hitSrc)[0],ps=h&&h.getPose(ref);if(ps&&ps.transform.matrix[5]>.7)m=ps.transform.matrix;}
+  if(wantFloor){if(m){floorY=m[13];status('Piso marcado. As alturas serão medidas a partir dele.');}else status('Aponte para o piso e toque em "Marcar piso" de novo.');}
+  const p=placing||(wantPlace?sel:null);
+  if(p){
+    if(m){
+      putAt(p,m); p.placed=true; placing=null; anchorAt(frame,p);
+      if(floorY!==null)p.alt=altFromFloor(p);
+      setGhost(p); fillInputs(); paintLabel(p); renderBudget(); save();
+      status('Pedra posicionada. Arraste-a com o dedo; use as abas para as outras pedras.');
+    } else if(wantPlace)status('Superfície horizontal não detectada. Mova o celular devagar.');
+  }
   wantPlace=wantFloor=false;
-  for(const p of pieces)if(p.anchor){const ps=frame.getPose(p.anchor.anchorSpace,ref);if(ps)p.base.fromArray(ps.transform.matrix);}
+  if(drag&&sel&&sel.placed){
+    let d=null;
+    const e=tHit&&frame.getHitTestResultsForTransientInput(tHit).find(r=>r.inputSource===drag), h=e&&e.results[0], ps=h&&h.getPose(ref);
+    if(ps&&ps.transform.matrix[5]>.7)d=ps.transform.matrix;
+    if(d)putAt(sel,d);
+    else if(!tHit){const r=rayOf(frame,drag,ref);if(r){pl.constant=-sel.base.elements[13];if(r.intersectPlane(pl,pt))sel.base.setPosition(pt);}}
+    if(floorY!==null){const a=altFromFloor(sel);if(a!==sel.alt){sel.alt=a;paintLabel(sel);}}
+  }
+  for(const q of pieces)if(q.anchor){const ps=frame.getPose(q.anchor.anchorSpace,ref);if(ps)q.base.fromArray(ps.transform.matrix);}
 }
 function render(_,frame){
   if(!renderer.xr.isPresenting)layoutPreview(); else if(frame)xrFrame(frame);
@@ -367,7 +384,7 @@ function render(_,frame){
 renderer.setAnimationLoop(render);
 
 /* ---------- Sessão AR ---------- */
-const arOnly=['bPlace','bMove','bFloor'];
+const arOnly=['bPlace','bFloor'];
 async function startAR(){
   try{
     const s=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['dom-overlay','anchors'],domOverlay:{root:$('#overlay')}});
@@ -375,17 +392,25 @@ async function startAR(){
   }catch(e){status('Não foi possível iniciar o AR: '+e.message);}
 }
 renderer.xr.addEventListener('sessionstart',()=>{
-  const s=renderer.xr.getSession(); hitSrc=null;hitReq=false;floorY=null;
+  const s=renderer.xr.getSession(); hitSrc=null;hitReq=false;floorY=null;tHit=null;drag=null;
   pieces.forEach(p=>{p.base=null;p.anchor=null;p.placed=false;});
   scene.background=null; grid.visible=false;
   $('#bAR').hidden=true; arOnly.forEach(i=>$('#'+i).hidden=false);
   body.hidden=true; $('#bTog').textContent='Editar ▴';
-  s.addEventListener('select',()=>{if(placing)wantPlace=true;});
+  s.addEventListener('selectstart',e=>{
+    const r=rayOf(e.frame,e.inputSource,renderer.xr.getReferenceSpace());
+    if(r){const hit=rc.intersectObjects(pieces.flatMap(p=>p.group.children.filter(c=>c.isMesh)),false)[0];const p=hit&&pieces.find(x=>x.group===hit.object.parent);if(p&&p!==sel)select(p);}
+    if(sel&&sel.placed){drag=e.inputSource;sel.anchor?.delete?.();sel.anchor=null;status('Arrastando '+sel.name+'… solte para fixar.');}
+  });
+  s.addEventListener('selectend',e=>{
+    if(drag&&sel&&sel.placed){anchorAt(e.frame,sel);fillInputs();paintLabel(sel);renderBudget();save();status('Pedra fixada e ancorada.');}
+    drag=null;
+  });
   select(sel);
-  status('1) Marque o piso (opcional, mede a altura). 2) Mire na bancada e toque para fixar. 3) Repita em cada aba.');
+  status('1) Marque o piso (opcional, mede a altura). 2) A pedra aparece onde você mira. 3) Arraste-a com o dedo até o lugar certo.');
 });
 renderer.xr.addEventListener('sessionend',()=>{
-  hitSrc=null;hitReq=false;placing=null;
+  hitSrc=null;tHit=null;drag=null;hitReq=false;placing=null;
   pieces.forEach(p=>{p.base=null;p.anchor=null;p.placed=false;});
   scene.background=bg; grid.visible=true;
   $('#bAR').hidden=false; arOnly.forEach(i=>$('#'+i).hidden=true);
@@ -395,10 +420,6 @@ renderer.xr.addEventListener('sessionend',()=>{
 $('#bAR').onclick=startAR;
 $('#bPlace').onclick=()=>{wantPlace=true;};
 $('#bFloor').onclick=()=>{wantFloor=true;};
-$('#bMove').onclick=()=>{
-  if(!sel)return; sel.anchor?.delete?.(); sel.anchor=null; sel.placed=false; placing=sel; refreshAll();
-  status('Mire na nova posição e toque para fixar.');
-};
 
 /* ---------- Início ---------- */
 try{
